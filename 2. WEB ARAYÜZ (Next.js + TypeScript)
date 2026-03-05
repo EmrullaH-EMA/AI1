@@ -1,0 +1,504 @@
+// frontend/app/page.tsx
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useWebSocket } from '@/hooks/useWebSocket';
+import { useAuth } from '@/hooks/useAuth';
+
+// Tip tanımlamaları
+interface BotStatus {
+  equity: number;
+  openPositions: Position[];
+  lastSignal: 'buy' | 'sell' | 'hold';
+  currentRegime: string;
+  performance24h: number;
+  activeStrategies: Strategy[];
+  neuralConfidence: number;
+}
+
+interface Position {
+  id: string;
+  symbol: string;
+  side: 'long' | 'short';
+  size: number;
+  entryPrice: number;
+  currentPrice: number;
+  pnl: number;
+  duration: number;
+}
+
+export default function TradingDashboard() {
+  const { user, isAuthenticated } = useAuth();
+  const { data: liveData, isConnected } = useWebSocket('ws://localhost:8000/ws/' + user?.id);
+  const [activeTab, setActiveTab] = useState<'overview' | 'backtest' | 'strategy' | 'settings'>('overview');
+  const [isPaperTrading, setIsPaperTrading] = useState(true);
+
+  if (!isAuthenticated) return <LoginScreen />;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
+      {/* Header */}
+      <header className="border-b border-slate-800 bg-slate-900/50 backdrop-blur-xl sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-cyan-600 rounded-xl flex items-center justify-center">
+              <BrainIcon className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
+                QuantumTrader AI
+              </h1>
+              <p className="text-xs text-slate-400">v2.0 • Self-Evolving</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <ModeToggle isPaper={isPaperTrading} onToggle={setIsPaperTrading} />
+            <ConnectionStatus isConnected={isConnected} />
+            <UserMenu user={user} />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-6 py-8">
+        <TabNavigation activeTab={activeTab} onChange={setActiveTab} />
+        
+        <AnimatePresence mode="wait">
+          {activeTab === 'overview' && (
+            <OverviewTab key="overview" data={liveData} isPaper={isPaperTrading} />
+          )}
+          {activeTab === 'backtest' && <BacktestTab key="backtest" />}
+          {activeTab === 'strategy' && <StrategyTab key="strategy" />}
+          {activeTab === 'settings' && <SettingsTab key="settings" />}
+        </AnimatePresence>
+      </main>
+    </div>
+  );
+}
+
+// Overview Tab - Ana Dashboard
+function OverviewTab({ data, isPaper }: { data: BotStatus | null, isPaper: boolean }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -20 }}
+      className="space-y-6"
+    >
+      {/* Stats Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <StatCard
+          title="Toplam Sermaye"
+          value={`$${data?.equity.toLocaleString() || '0.00'}`}
+          change={data?.performance24h}
+          icon={<WalletIcon />}
+          color="emerald"
+        />
+        <StatCard
+          title="Açık Pozisyonlar"
+          value={data?.openPositions.length || 0}
+          subtext="3 Long, 1 Short"
+          icon={<ChartIcon />}
+          color="blue"
+        />
+        <StatCard
+          title="AI Güven Skoru"
+          value={`${((data?.neuralConfidence || 0) * 100).toFixed(1)}%`}
+          subtext="Neural Network"
+          icon={<BrainIcon />}
+          color="purple"
+        />
+        <StatCard
+          title="Piyasa Rejimi"
+          value={data?.currentRegime || 'Analiz...'}
+          subtext="Trend Gücü: Yüksek"
+          icon={<TrendIcon />}
+          color="orange"
+        />
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Equity Chart */}
+        <div className="lg:col-span-2 bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+          <div className="flex items-center justify-between mb-6">
+            <h3 className="text-lg font-semibold">Sermaye Eğrisi</h3>
+            <div className="flex gap-2">
+              <TimeRangeButton active>24S</TimeRangeButton>
+              <TimeRangeButton>7G</TimeRangeButton>
+              <TimeRangeButton>30G</TimeRangeButton>
+              <TimeRangeButton>Tümü</TimeRangeButton>
+            </div>
+          </div>
+          <div className="h-80">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={equityData}>
+                <defs>
+                  <linearGradient id="colorEquity" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="time" stroke="#475569" />
+                <YAxis stroke="#475569" />
+                <Tooltip 
+                  contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}
+                  itemStyle={{ color: '#10b981' }}
+                />
+                <Area 
+                  type="monotone" 
+                  dataKey="value" 
+                  stroke="#10b981" 
+                  fillOpacity={1} 
+                  fill="url(#colorEquity)" 
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Active Positions */}
+        <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+          <h3 className="text-lg font-semibold mb-4">Açık Pozisyonlar</h3>
+          <div className="space-y-3">
+            {data?.openPositions.map((pos) => (
+              <PositionCard key={pos.id} position={pos} />
+            ))}
+            {(!data?.openPositions || data.openPositions.length === 0) && (
+              <div className="text-center py-8 text-slate-500">
+                <p>Açık pozisyon yok</p>
+                <p className="text-sm">Bot sinyal bekliyor...</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Strategy Evolution */}
+      <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-lg font-semibold">Strateji Evrimi</h3>
+            <p className="text-sm text-slate-400">Bot kendi kendini optimize ediyor</p>
+          </div>
+          <div className="flex items-center gap-2 text-emerald-400">
+            <span className="relative flex h-3 w-3">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+            </span>
+            <span className="text-sm font-medium">Öğreniyor</span>
+          </div>
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <EvolutionCard 
+            generation={42}
+            mutation="Entry threshold: 75 → 78"
+            impact="+12% Win Rate"
+            status="success"
+          />
+          <EvolutionCard 
+            generation={41}
+            mutation="Risk model: Kelly → Adaptive"
+            impact="-5% Drawdown"
+            status="success"
+          />
+          <EvolutionCard 
+            generation={40}
+            mutation="New timeframe: 5m added"
+            impact="Testing..."
+            status="pending"
+          />
+        </div>
+      </div>
+
+      {!isPaper && (
+        <div className="bg-amber-500/10 border border-amber-500/50 rounded-xl p-4 flex items-center gap-3">
+          <AlertIcon className="w-5 h-5 text-amber-500" />
+          <p className="text-amber-200 text-sm">
+            <strong>Canlı Mod:</strong> Gerçek para ile işlem yapılıyor. Risk yönetimi aktif.
+          </p>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// Backtest Tab
+function BacktestTab() {
+  const [isRunning, setIsRunning] = useState(false);
+  const [results, setResults] = useState<any>(null);
+  const [params, setParams] = useState({
+    startDate: '2023-01-01',
+    endDate: '2024-01-01',
+    initialCapital: 10000,
+    symbols: ['BTCUSDT', 'ETHUSDT']
+  });
+
+  const runBacktest = async () => {
+    setIsRunning(true);
+    try {
+      const response = await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params)
+      });
+      const data = await response.json();
+      setResults(data);
+    } catch (error) {
+      console.error('Backtest failed:', error);
+    }
+    setIsRunning(false);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 20 }}
+      animate={{ opacity: 1, x: 0 }}
+      className="space-y-6"
+    >
+      <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+        <h2 className="text-2xl font-bold mb-6">Gelişmiş Backtest Motoru</h2>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-2">Başlangıç Tarihi</label>
+              <input 
+                type="date" 
+                value={params.startDate}
+                onChange={(e) => setParams({...params, startDate: e.target.value})}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-2">Başlangıç Sermayesi</label>
+              <input 
+                type="number" 
+                value={params.initialCapital}
+                onChange={(e) => setParams({...params, initialCapital: Number(e.target.value)})}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2"
+              />
+            </div>
+          </div>
+          
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-2">Bitiş Tarihi</label>
+              <input 
+                type="date" 
+                value={params.endDate}
+                onChange={(e) => setParams({...params, endDate: e.target.value})}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-2">Semboller</label>
+              <select multiple className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2">
+                <option>BTCUSDT</option>
+                <option>ETHUSDT</option>
+                <option>SOLUSDT</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={runBacktest}
+          disabled={isRunning}
+          className="w-full bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-semibold py-3 rounded-xl transition-all disabled:opacity-50"
+        >
+          {isRunning ? (
+            <span className="flex items-center justify-center gap-2">
+              <LoadingSpinner /> Analiz Ediliyor...
+            </span>
+          ) : (
+            'Backtest Başlat'
+          )}
+        </button>
+      </div>
+
+      {results && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+            <h3 className="text-lg font-semibold mb-4">Performans Metrikleri</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <MetricBox label="Toplam Getiri" value={`${results.metrics.total_return.toFixed(2)}%`} />
+              <MetricBox label="Sharpe Oranı" value={results.metrics.sharpe_ratio.toFixed(2)} />
+              <MetricBox label="Max Drawdown" value={`${results.metrics.max_drawdown.toFixed(2)}%`} color="red" />
+              <MetricBox label="Kazanma Oranı" value={`${results.metrics.win_rate.toFixed(1)}%`} />
+            </div>
+          </div>
+          
+          <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+            <h3 className="text-lg font-semibold mb-4">İşlem Dağılımı</h3>
+            {/* İşlem grafiği buraya */}
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// Strategy Tab - DNA Editörü
+function StrategyTab() {
+  const [strategyDNA, setStrategyDNA] = useState({
+    entryThreshold: 75,
+    riskPerTrade: 2,
+    indicators: { rsi: 30, macd: 20, volume: 20, sentiment: 30 }
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 20 }}
+      animate={{ opacity: 1, x: 0 }}
+      className="space-y-6"
+    >
+      <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h2 className="text-2xl font-bold">Strateji DNA Editörü</h2>
+            <p className="text-slate-400">Botun genetik kodunu düzenleyin</p>
+          </div>
+          <button className="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm font-medium">
+            Otomatik Optimize Et
+          </button>
+        </div>
+
+        <div className="space-y-6">
+          <div>
+            <label className="flex justify-between text-sm font-medium mb-2">
+              <span>Giriş Eşiği</span>
+              <span className="text-emerald-400">{strategyDNA.entryThreshold}</span>
+            </label>
+            <input 
+              type="range" 
+              min="50" 
+              max="95" 
+              value={strategyDNA.entryThreshold}
+              onChange={(e) => setStrategyDNA({...strategyDNA, entryThreshold: Number(e.target.value)})}
+              className="w-full accent-emerald-500"
+            />
+            <p className="text-xs text-slate-500 mt-1">Yüksek değer = daha az ama kaliteli işlem</p>
+          </div>
+
+          <div>
+            <label className="flex justify-between text-sm font-medium mb-2">
+              <span>Risk (İşlem Başına)</span>
+              <span className="text-emerald-400">%{strategyDNA.riskPerTrade}</span>
+            </label>
+            <input 
+              type="range" 
+              min="0.5" 
+              max="5" 
+              step="0.5"
+              value={strategyDNA.riskPerTrade}
+              onChange={(e) => setStrategyDNA({...strategyDNA, riskPerTrade: Number(e.target.value)})}
+              className="w-full accent-emerald-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            {Object.entries(strategyDNA.indicators).map(([key, value]) => (
+              <div key={key} className="bg-slate-800 rounded-lg p-4">
+                <label className="block text-sm font-medium mb-2 uppercase">{key} Ağırlığı</label>
+                <div className="flex items-center gap-3">
+                  <input 
+                    type="range" 
+                    min="0" 
+                    max="100" 
+                    value={value}
+                    onChange={(e) => setStrategyDNA({
+                      ...strategyDNA, 
+                      indicators: {...strategyDNA.indicators, [key]: Number(e.target.value)}
+                    })}
+                    className="flex-1 accent-cyan-500"
+                  />
+                  <span className="text-cyan-400 font-mono w-12">{value}%</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-gradient-to-r from-purple-900/50 to-blue-900/50 border border-purple-500/30 rounded-2xl p-6">
+        <h3 className="text-lg font-semibold mb-2">AI Önerileri</h3>
+        <p className="text-slate-300 text-sm mb-4">Son 100 işlem analiz edildi. Optimizasyon önerileri:</p>
+        <ul className="space-y-2">
+          <li className="flex items-center gap-2 text-sm">
+            <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
+            RSI ağırlığını %30'dan %35'e çıkarın (Win rate +8%)
+          </li>
+          <li className="flex items-center gap-2 text-sm">
+            <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
+            15m timeframe ekleyin (Sharpe +0.3)
+          </li>
+          <li className="flex items-center gap-2 text-sm">
+            <span className="w-2 h-2 bg-amber-500 rounded-full"></span>
+            Bear piyasasında riski %1'e düşürün
+          </li>
+        </ul>
+      </div>
+    </motion.div>
+  );
+}
+
+// Yardımcı Bileşenler
+const StatCard = ({ title, value, change, subtext, icon, color }: any) => (
+  <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 hover:border-slate-700 transition-colors">
+    <div className="flex items-start justify-between">
+      <div>
+        <p className="text-slate-400 text-sm mb-1">{title}</p>
+        <h3 className="text-2xl font-bold text-white">{value}</h3>
+        {change !== undefined && (
+          <p className={`text-sm mt-1 ${change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+            {change >= 0 ? '+' : ''}{change.toFixed(2)}%
+          </p>
+        )}
+        {subtext && <p className="text-xs text-slate-500 mt-1">{subtext}</p>}
+      </div>
+      <div className={`p-3 rounded-xl bg-${color}-500/10 text-${color}-400`}>
+        {icon}
+      </div>
+    </div>
+  </div>
+);
+
+const PositionCard = ({ position }: { position: Position }) => (
+  <div className="bg-slate-800/50 rounded-xl p-4 border border-slate-700/50">
+    <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center gap-2">
+        <span className={`px-2 py-1 rounded text-xs font-bold ${
+          position.side === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
+        }`}>
+          {position.side.toUpperCase()}
+        </span>
+        <span className="font-semibold">{position.symbol}</span>
+      </div>
+      <span className={`font-mono font-bold ${position.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+        {position.pnl >= 0 ? '+' : ''}{position.pnl.toFixed(2)}%
+      </span>
+    </div>
+    <div className="grid grid-cols-3 gap-2 text-xs text-slate-400">
+      <div>
+        <span className="block text-slate-600">Giriş</span>
+        ${position.entryPrice.toLocaleString()}
+      </div>
+      <div>
+        <span className="block text-slate-600">Anlık</span>
+        ${position.currentPrice.toLocaleString()}
+      </div>
+      <div>
+        <span className="block text-slate-600">Süre</span>
+        {Math.floor(position.duration / 60)}dk
+      </div>
+    </div>
+  </div>
+);
+
+// ... Diğer bileşenler (Iconlar, yardımcı fonksiyonlar vs.)
